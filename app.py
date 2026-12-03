@@ -451,55 +451,77 @@ def search_deposit_data(question, limit=5):
 
 
 def search_youth_policy_data(question, limit=5):
-    """기존 온통청년 데이터를 질문과 관련된 순서로 검색합니다."""
+    """온통청년 데이터에서 질문 의도와 대상자 표현을 확장해 정책을 검색합니다."""
     df = get_youth_policies()
-
     if df.empty:
         return []
 
     search_columns = [
-        "plcyNm", "plcyExplnCn", "plcyKywdNm",
-        "plcySprtCn", "lclsfNm", "mclsfNm",
-        "rgtrInstCdNm", "sprvsnInstCdNm"
+        "plcyNm", "plcyExplnCn", "plcyKywdNm", "plcySprtCn",
+        "lclsfNm", "mclsfNm", "rgtrInstCdNm", "sprvsnInstCdNm",
+        "sprtTrgtAge", "sprtTrgtCndCn", "earnCndSeCd", "earnEtcCn",
+        "majrCndSeCd", "empmSttsCn", "empmSttsSeCd", "sbizCd",
+        "addAplyQlfcCndCn", "plcyAplyMthdCn"
     ]
     available_columns = [c for c in search_columns if c in df.columns]
-
     if not available_columns:
         return []
 
+    q = question.replace(" ", "")
     keywords = extract_search_keywords(question)
-    searchable = df[available_columns].fillna("").astype(str)
 
-    if keywords:
-        df = df.copy()
-        df["_score"] = searchable.apply(
-            lambda row: sum(
-                row.str.contains(keyword, case=False, regex=False).sum()
-                for keyword in keywords
-            ),
+    # 사용자의 일상 표현을 정책 데이터에 자주 쓰이는 대상자 표현으로 확장
+    synonym_groups = {
+        "employment": ["취업", "재직", "근로자", "직장인", "중소기업", "중소기업재직", "청년근로자", "고용", "일자리", "근속", "근로", "재직자", "취업자"],
+        "jobseeker": ["구직", "취업준비", "미취업", "실업", "구직자", "취업지원", "일경험"],
+        "housing": ["주거", "월세", "전세", "임대", "주택"],
+        "business": ["창업", "창업자", "소상공인", "사업"],
+    }
+    expanded = list(keywords)
+    if any(term in q for term in ["취업중", "취업한", "재직", "직장인", "회사다니", "근로자", "중소기업"]):
+        expanded.extend(synonym_groups["employment"])
+    if any(term in q for term in ["취업준비", "구직", "미취업", "취업을준비"]):
+        expanded.extend(synonym_groups["jobseeker"])
+    if any(term in q for term in ["월세", "전세", "주거", "자취"]):
+        expanded.extend(synonym_groups["housing"])
+    if "창업" in q:
+        expanded.extend(synonym_groups["business"])
+    expanded = list(dict.fromkeys(k for k in expanded if len(k) >= 2))
+
+    searchable = df[available_columns].fillna("").astype(str)
+    df = df.copy()
+    df["_score"] = 0
+    for keyword in expanded:
+        # 너무 일반적인 단어는 점수에 포함하지 않음
+        if keyword in {"청년", "정책", "지원", "알려줘", "해주세요"}:
+            continue
+        matches = searchable.apply(
+            lambda col: col.str.contains(keyword, case=False, regex=False).astype(int),
+            axis=0
+        ).sum(axis=1)
+        df["_score"] += matches
+
+    # 재직 청년 질문은 재직/근로/중소기업 관련 정책을 우선 노출
+    if any(term in q for term in ["취업중", "취업한", "재직", "직장인", "회사다니", "근로자", "중소기업"]):
+        employment_text = searchable.apply(
+            lambda row: any(term in " ".join(row.tolist()) for term in synonym_groups["employment"]),
             axis=1
         )
-        df = df[df["_score"] > 0].sort_values(
-            by="_score",
-            ascending=False
-        )
+        df.loc[employment_text, "_score"] += 5
+
+    df = df[df["_score"] > 0].sort_values("_score", ascending=False)
 
     fields = [
         "plcyNo", "plcyNm", "plcyExplnCn", "plcySprtCn",
         "lclsfNm", "mclsfNm", "aplyYmd",
         "sprvsnInstCdNm", "rgtrInstCdNm",
-        "sprtTrgtMinAge", "sprtTrgtMaxAge",
-        "earnEtcCn", "plcyAplyMthdCn",
-        "aplyUrlAddr", "refUrlAddr1", "refUrlAddr2"
+        "sprtTrgtMinAge", "sprtTrgtMaxAge", "sprtTrgtCndCn",
+        "earnEtcCn", "plcyAplyMthdCn", "aplyUrlAddr",
+        "refUrlAddr1", "refUrlAddr2"
     ]
     fields = [c for c in fields if c in df.columns]
-
     selected = df.head(limit)
-    return (
-        selected[fields]
-        .where(pd.notna(selected[fields]), None)
-        .to_dict(orient="records")
-    )
+    return selected[fields].where(pd.notna(selected[fields]), None).to_dict(orient="records")
 
 
 def build_financial_context(question):
@@ -637,7 +659,7 @@ def answer_money_lens(question):
     q = question.lower()
 
     # 청년정책 검색
-    policy_terms = ["청년정책", "청년 정책", "지원금", "월세", "취업지원", "창업지원", "구직", "주거지원", "장학금"]
+    policy_terms = ["청년", "청년정책", "청년 정책", "지원정책", "지원 정책", "지원금", "지원", "월세", "취업", "재직", "직장인", "근로자", "중소기업", "창업", "구직", "주거", "장학금", "일자리"]
     if any(term in q for term in policy_terms):
         try:
             policies = search_youth_policy_data(question, limit=5)
@@ -714,7 +736,7 @@ def answer_money_lens(question):
         "- **정기예금 검색**: '12개월 정기예금 추천해 줘'\n"
         "- **저축 계획 계산**: '월 50만 원씩 12개월 저축하면?'\n"
         "- **상품 비교 기준**: '월 50만 원씩 저축할 때 뭘 비교해야 해?'\n"
-        "- **청년정책 검색**: '취업 준비 청년 지원 정책 알려줘'\n"
+        "- **청년정책 검색**: '취업 준비 청년 지원 정책 알려줘', '취업 중인 청년 지원정책 알려줘'\n"
         "- **금융 용어 설명**: '우대금리와 기본금리 차이가 뭐야?'\n\n"
         "현재 챗봇은 정해진 규칙과 연동된 데이터로 답변하며, 자유 형식의 모든 질문을 이해하는 생성형 AI는 사용하지 않아요."
     )
