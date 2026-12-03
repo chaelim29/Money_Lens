@@ -141,6 +141,12 @@ def navigate(name):
     st.session_state.menu = name
 
 
+def navigate_to_chat(question):
+    """HOME 검색 질문을 AI 챗봇으로 전달하고 메뉴를 이동합니다."""
+    st.session_state.pending_chat_question = question
+    st.session_state.menu = "AI 금융 챗봇"
+
+
 # ==================================================
 # 4. 금융감독원 정기예금 API
 # ==================================================
@@ -680,16 +686,11 @@ if menu == "HOME":
 
     if st.button(
         "금융정보 탐색하기",
-        type="primary"
+        type="primary",
+        on_click=navigate_to_chat if question.strip() else None,
+        args=(question,) if question.strip() else None
     ):
-
-        if question.strip():
-
-            st.session_state.pending_chat_question = question
-            st.session_state.menu = "AI 금융 챗봇"
-            st.rerun()
-
-        else:
+        if not question.strip():
             st.warning("질문을 입력해 주세요.")
 
 
