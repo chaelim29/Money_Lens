@@ -7,9 +7,8 @@ from email.utils import parsedate_to_datetime
 
 # 경제 뉴스 RSS 주소
 NEWS_RSS = {
-
+    "경제": "https://www.hankyung.com/feed/economy",
     "금융": "https://www.hankyung.com/feed/finance",
-    "증권": "https://www.hankyung.com/feed/stock",
     "부동산": "https://www.hankyung.com/feed/realestate"
 }
 
@@ -2030,7 +2029,7 @@ elif menu == "경제 뉴스":
         # 카테고리 필터
         category = st.selectbox(
             "뉴스 카테고리",
-            ["전체", "경제", "금융", "증권", "부동산"]
+            ["전체", "경제", "금융","부동산"]
         )
 
         if category != "전체":
