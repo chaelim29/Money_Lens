@@ -249,7 +249,110 @@ def get_deposit_products():
     )
 
     return df
+# ==================================================
+# 5. 금융감독원 적금 API
+# ==================================================
 
+@st.cache_data(ttl=3600)
+def get_saving_products():
+
+    api_key = st.secrets["FSS_API_KEY"]
+
+    url = (
+        "https://finlife.fss.or.kr/"
+        "finlifeapi/savingProductsSearch.json"
+    )
+
+    base_list = []
+    option_list = []
+
+    page = 1
+
+    while True:
+
+        params = {
+            "auth": api_key,
+            "topFinGrpNo": "020000",
+            "pageNo": page
+        }
+
+        response = requests.get(
+            url,
+            params=params,
+            timeout=20
+        )
+
+        response.raise_for_status()
+
+        result = response.json()["result"]
+
+        if result.get("err_cd") != "000":
+            raise Exception(
+                result.get("err_msg", "API 조회 오류")
+            )
+
+        base_list.extend(
+            result.get("baseList", [])
+        )
+
+        option_list.extend(
+            result.get("optionList", [])
+        )
+
+        max_page = int(
+            result.get("max_page_no", page)
+        )
+
+        if page >= max_page:
+            break
+
+        page += 1
+
+    base_df = pd.DataFrame(base_list)
+    option_df = pd.DataFrame(option_list)
+
+    if base_df.empty or option_df.empty:
+        return pd.DataFrame()
+
+    df = pd.merge(
+        base_df,
+        option_df,
+        on=["fin_co_no", "fin_prdt_cd"],
+        how="inner"
+    )
+
+    columns = [
+        "kor_co_nm",
+        "fin_prdt_nm",
+        "fin_prdt_cd",
+        "save_trm",
+        "intr_rate_type_nm",
+        "rsrv_type_nm",
+        "intr_rate",
+        "intr_rate2",
+        "join_way",
+        "spcl_cnd",
+        "join_member",
+        "max_limit"
+    ]
+
+    df = df[
+        [col for col in columns if col in df.columns]
+    ].copy()
+
+    df["save_trm"] = pd.to_numeric(
+        df["save_trm"], errors="coerce"
+    )
+
+    df["intr_rate"] = pd.to_numeric(
+        df["intr_rate"], errors="coerce"
+    )
+
+    df["intr_rate2"] = pd.to_numeric(
+        df["intr_rate2"], errors="coerce"
+    )
+
+    return df
 
 # ==================================================
 # 5. 온통청년 청년 정책 API
@@ -1321,268 +1424,523 @@ elif menu == "청년 정책":
             "실제 신청 전 공식 공고에서 자격 및 기간을 확인하세요."
         )
 
+
 # ==================================================
-# 9. 정기예금 페이지
+# 9. 예·적금 페이지
 # ==================================================
 
 elif menu == "예·적금":
 
-    st.title("💰 정기예금 비교")
+    st.title("💰 예·적금 비교")
 
     st.write(
-        "금융감독원에 등록된 은행별 정기예금 상품을 비교합니다."
+        "금융감독원에 등록된 은행별 예·적금 상품을 비교합니다."
     )
 
     st.divider()
 
-    st.subheader("🏦 정기예금 상품 조회")
-
-    # 저축 기간 선택
-    period = st.selectbox(
-        "저축 기간을 선택하세요.",
-        ["6개월", "12개월", "24개월", "36개월"]
+    # 상품 유형 선택
+    product_type = st.radio(
+        "상품 유형을 선택하세요.",
+        ["정기예금", "적금"],
+        horizontal=True
     )
 
-    months = int(
-        period.replace("개월", "")
-    )
+    # ==================================================
+    # 9-1. 정기예금
+    # ==================================================
 
-    # API 조회 버튼
-    if st.button(
-        "정기예금 조회하기",
-        type="primary"
-    ):
+    if product_type == "정기예금":
 
-        try:
+        st.subheader("🏦 정기예금 상품 조회")
 
-            with st.spinner(
-                "금융감독원에서 정기예금 데이터를 가져오고 있습니다..."
-            ):
+        period = st.selectbox(
+            "저축 기간을 선택하세요.",
+            ["6개월", "12개월", "24개월", "36개월"],
+            key="deposit_period"
+        )
 
-                df = get_deposit_products()
+        months = int(
+            period.replace("개월", "")
+        )
 
-            st.session_state.deposit_data = df
+        if st.button(
+            "정기예금 조회하기",
+            type="primary"
+        ):
 
-        except Exception as e:
+            try:
 
-            st.error(
-                f"데이터 조회에 실패했습니다: {e}"
-            )
+                with st.spinner(
+                    "금융감독원에서 정기예금 데이터를 가져오고 있습니다..."
+                ):
 
-    # 조회한 데이터가 있을 경우
-    if "deposit_data" in st.session_state:
+                    df = get_deposit_products()
 
-        df = st.session_state.deposit_data.copy()
+                st.session_state.deposit_data = df
 
-        if df.empty:
+            except Exception as e:
 
-            st.warning("조회된 정기예금 상품이 없습니다.")
+                st.error(
+                    f"데이터 조회에 실패했습니다: {e}"
+                )
 
-        else:
+        if "deposit_data" in st.session_state:
 
-            # 선택한 저축 기간 필터링
-            filtered = df[
-                df["save_trm"] == months
-            ].copy()
+            df = st.session_state.deposit_data.copy()
 
-            # 최고우대금리 기준 내림차순 정렬
-            filtered = filtered.sort_values(
-                by="intr_rate2",
-                ascending=False,
-                na_position="last"
-            ).reset_index(drop=True)
+            if df.empty:
 
-            st.divider()
+                st.warning("조회된 정기예금 상품이 없습니다.")
 
-            st.subheader(
-                f"📊 {period} 정기예금 비교 결과"
-            )
+            else:
 
-            st.write(
-                f"조회된 금리 옵션: {len(filtered)}개"
-            )
+                filtered = df[
+                    df["save_trm"] == months
+                ].copy()
 
-            if not filtered.empty:
-
-                # ==========================================
-                # 9-1. 은행별 검색 및 상품명 검색
-                # ==========================================
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-
-                    bank_list = ["전체 은행"] + sorted(
-                        filtered["kor_co_nm"].dropna().unique().tolist()
-                    )
-
-                    selected_bank = st.selectbox(
-                        "은행 선택",
-                        bank_list
-                    )
-
-                with col2:
-
-                    search_name = st.text_input(
-                        "상품명 검색",
-                        placeholder="예: 정기예금"
-                    )
-
-                # 검색 조건 적용
-                search_df = filtered.copy()
-
-                # 은행 선택
-                if selected_bank != "전체 은행":
-
-                    search_df = search_df[
-                        search_df["kor_co_nm"] == selected_bank
-                    ]
-
-                # 상품명 검색
-                if search_name.strip():
-
-                    search_df = search_df[
-                        search_df["fin_prdt_nm"].str.contains(
-                            search_name.strip(),
-                            case=False,
-                            na=False
-                        )
-                    ]
-
-                # 금리순 정렬
-                search_df = search_df.sort_values(
+                filtered = filtered.sort_values(
                     by="intr_rate2",
                     ascending=False,
                     na_position="last"
                 ).reset_index(drop=True)
 
-                st.caption(
-                    f"검색 결과: {len(search_df)}개 상품"
+                st.divider()
+
+                st.subheader(
+                    f"📊 {period} 정기예금 비교 결과"
                 )
 
-                # ==========================================
-                # 9-2. 검색 결과 상품 비교
-                # ==========================================
+                st.write(
+                    f"조회된 금리 옵션: {len(filtered)}개"
+                )
 
-                if not search_df.empty:
+                if not filtered.empty:
 
-                    display_df = search_df[
-                        [
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+
+                        bank_list = ["전체 은행"] + sorted(
+                            filtered["kor_co_nm"]
+                            .dropna()
+                            .unique()
+                            .tolist()
+                        )
+
+                        selected_bank = st.selectbox(
+                            "은행 선택",
+                            bank_list,
+                            key="deposit_bank"
+                        )
+
+                    with col2:
+
+                        search_name = st.text_input(
+                            "상품명 검색",
+                            placeholder="예: 정기예금",
+                            key="deposit_search"
+                        )
+
+                    search_df = filtered.copy()
+
+                    if selected_bank != "전체 은행":
+
+                        search_df = search_df[
+                            search_df["kor_co_nm"] == selected_bank
+                        ]
+
+                    if search_name.strip():
+
+                        search_df = search_df[
+                            search_df["fin_prdt_nm"].str.contains(
+                                search_name.strip(),
+                                case=False,
+                                na=False
+                            )
+                        ]
+
+                    search_df = search_df.sort_values(
+                        by="intr_rate2",
+                        ascending=False,
+                        na_position="last"
+                    ).reset_index(drop=True)
+
+                    st.caption(
+                        f"검색 결과: {len(search_df)}개 상품"
+                    )
+
+                    if not search_df.empty:
+
+                        display_df = search_df[
+                            [
+                                "kor_co_nm",
+                                "fin_prdt_nm",
+                                "intr_rate",
+                                "intr_rate2",
+                                "intr_rate_type_nm"
+                            ]
+                        ].copy()
+
+                        display_df.columns = [
+                            "은행명",
+                            "상품명",
+                            "기본금리(%)",
+                            "최고우대금리(%)",
+                            "이자계산방식"
+                        ]
+
+                        st.dataframe(
+                            display_df,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                        st.divider()
+
+                        st.subheader("🔎 상품 상세정보")
+
+                        product_index = st.selectbox(
+                            "상세정보를 확인할 상품을 선택하세요.",
+                            options=list(range(len(search_df))),
+                            format_func=lambda i: (
+                                f"{search_df.iloc[i]['kor_co_nm']} | "
+                                f"{search_df.iloc[i]['fin_prdt_nm']}"
+                            ),
+                            key="deposit_product_detail"
+                        )
+
+                        product = search_df.iloc[product_index]
+
+                        st.markdown(
+                            f"### {product['fin_prdt_nm']}"
+                        )
+
+                        st.write(
+                            "**금융회사:**",
+                            product["kor_co_nm"]
+                        )
+
+                        col1, col2 = st.columns(2)
+
+                        col1.metric(
+                            "기본금리",
+                            f"{product['intr_rate']}%"
+                            if pd.notna(product["intr_rate"])
+                            else "-"
+                        )
+
+                        col2.metric(
+                            "최고우대금리",
+                            f"{product['intr_rate2']}%"
+                            if pd.notna(product["intr_rate2"])
+                            else "-"
+                        )
+
+                        st.divider()
+
+                        st.write(
+                            "**저축 기간:**",
+                            f"{int(product['save_trm'])}개월"
+                        )
+
+                        st.write(
+                            "**이자 계산 방식:**",
+                            product["intr_rate_type_nm"]
+                        )
+
+                        st.write(
+                            "**가입 방법:**",
+                            product["join_way"]
+                        )
+
+                        st.write(
+                            "**가입 대상:**",
+                            product["join_member"]
+                        )
+
+                        st.write(
+                            "**우대 조건:**",
+                            product["spcl_cnd"]
+                        )
+
+                        st.write(
+                            "**최고 가입 한도:**",
+                            product["max_limit"]
+                        )
+
+                    else:
+
+                        st.warning(
+                            "검색 조건에 맞는 정기예금 상품이 없습니다."
+                        )
+
+                else:
+
+                    st.warning(
+                        "선택한 저축 기간의 정기예금 상품이 없습니다."
+                    )
+
+                st.caption(
+                    "금리 및 상품 조건은 금융회사 공시 기준이며 "
+                    "실제 가입 전 해당 금융회사에서 확인해야 합니다."
+                )
+
+    # ==================================================
+    # 9-2. 적금
+    # ==================================================
+
+    else:
+
+        st.subheader("🏦 적금 상품 조회")
+
+        period = st.selectbox(
+            "저축 기간을 선택하세요.",
+            ["6개월", "12개월", "24개월", "36개월"],
+            key="saving_period"
+        )
+
+        months = int(
+            period.replace("개월", "")
+        )
+
+        if st.button(
+            "적금 조회하기",
+            type="primary"
+        ):
+
+            try:
+
+                with st.spinner(
+                    "금융감독원에서 적금 데이터를 가져오고 있습니다..."
+                ):
+
+                    df = get_saving_products()
+
+                st.session_state.saving_data = df
+
+            except Exception as e:
+
+                st.error(
+                    f"데이터 조회에 실패했습니다: {e}"
+                )
+
+        if "saving_data" in st.session_state:
+
+            df = st.session_state.saving_data.copy()
+
+            if df.empty:
+
+                st.warning("조회된 적금 상품이 없습니다.")
+
+            else:
+
+                filtered = df[
+                    df["save_trm"] == months
+                ].copy()
+
+                filtered = filtered.sort_values(
+                    by="intr_rate2",
+                    ascending=False,
+                    na_position="last"
+                ).reset_index(drop=True)
+
+                st.divider()
+
+                st.subheader(
+                    f"📊 {period} 적금 비교 결과"
+                )
+
+                st.write(
+                    f"조회된 금리 옵션: {len(filtered)}개"
+                )
+
+                if not filtered.empty:
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+
+                        bank_list = ["전체 은행"] + sorted(
+                            filtered["kor_co_nm"]
+                            .dropna()
+                            .unique()
+                            .tolist()
+                        )
+
+                        selected_bank = st.selectbox(
+                            "은행 선택",
+                            bank_list,
+                            key="saving_bank"
+                        )
+
+                    with col2:
+
+                        search_name = st.text_input(
+                            "상품명 검색",
+                            placeholder="예: 청년 적금",
+                            key="saving_search"
+                        )
+
+                    search_df = filtered.copy()
+
+                    if selected_bank != "전체 은행":
+
+                        search_df = search_df[
+                            search_df["kor_co_nm"] == selected_bank
+                        ]
+
+                    if search_name.strip():
+
+                        search_df = search_df[
+                            search_df["fin_prdt_nm"].str.contains(
+                                search_name.strip(),
+                                case=False,
+                                na=False
+                            )
+                        ]
+
+                    search_df = search_df.sort_values(
+                        by="intr_rate2",
+                        ascending=False,
+                        na_position="last"
+                    ).reset_index(drop=True)
+
+                    st.caption(
+                        f"검색 결과: {len(search_df)}개 상품"
+                    )
+
+                    if not search_df.empty:
+
+                        display_columns = [
                             "kor_co_nm",
                             "fin_prdt_nm",
                             "intr_rate",
                             "intr_rate2",
                             "intr_rate_type_nm"
                         ]
-                    ].copy()
 
-                    display_df.columns = [
-                        "은행명",
-                        "상품명",
-                        "기본금리(%)",
-                        "최고우대금리(%)",
-                        "이자계산방식"
-                    ]
+                        if "rsrv_type_nm" in search_df.columns:
+                            display_columns.append("rsrv_type_nm")
 
-                    st.dataframe(
-                        display_df,
-                        use_container_width=True,
-                        hide_index=True
-                    )
+                        display_df = search_df[
+                            display_columns
+                        ].copy()
 
-                    # ==========================================
-                    # 9-3. 상품 상세정보
-                    # ==========================================
+                        display_df.columns = [
+                            "은행명",
+                            "상품명",
+                            "기본금리(%)",
+                            "최고우대금리(%)",
+                            "이자계산방식"
+                        ] + (
+                            ["적립 유형"]
+                            if "rsrv_type_nm" in search_df.columns
+                            else []
+                        )
 
-                    st.divider()
+                        st.dataframe(
+                            display_df,
+                            use_container_width=True,
+                            hide_index=True
+                        )
 
-                    st.subheader("🔎 상품 상세정보")
+                        st.divider()
 
-                    product_index = st.selectbox(
-                        "상세정보를 확인할 상품을 선택하세요.",
-                        options=list(range(len(search_df))),
-                        format_func=lambda i: (
-                            f"{search_df.iloc[i]['kor_co_nm']} | "
-                            f"{search_df.iloc[i]['fin_prdt_nm']}"
-                        ),
-                        key="product_detail"
-                    )
+                        st.subheader("🔎 상품 상세정보")
 
-                    product = search_df.iloc[product_index]
+                        product_index = st.selectbox(
+                            "상세정보를 확인할 상품을 선택하세요.",
+                            options=list(range(len(search_df))),
+                            format_func=lambda i: (
+                                f"{search_df.iloc[i]['kor_co_nm']} | "
+                                f"{search_df.iloc[i]['fin_prdt_nm']}"
+                            ),
+                            key="saving_product_detail"
+                        )
 
-                    st.markdown(
-                        f"### {product['fin_prdt_nm']}"
-                    )
+                        product = search_df.iloc[product_index]
 
-                    st.write(
-                        "**금융회사:**",
-                        product["kor_co_nm"]
-                    )
+                        st.markdown(
+                            f"### {product['fin_prdt_nm']}"
+                        )
 
-                    col1, col2 = st.columns(2)
+                        st.write(
+                            "**금융회사:**",
+                            product["kor_co_nm"]
+                        )
 
-                    col1.metric(
-                        "기본금리",
-                        f"{product['intr_rate']}%"
-                        if pd.notna(product["intr_rate"])
-                        else "-"
-                    )
+                        col1, col2 = st.columns(2)
 
-                    col2.metric(
-                        "최고우대금리",
-                        f"{product['intr_rate2']}%"
-                        if pd.notna(product["intr_rate2"])
-                        else "-"
-                    )
+                        col1.metric(
+                            "기본금리",
+                            f"{product['intr_rate']}%"
+                            if pd.notna(product["intr_rate"])
+                            else "-"
+                        )
 
-                    st.divider()
+                        col2.metric(
+                            "최고우대금리",
+                            f"{product['intr_rate2']}%"
+                            if pd.notna(product["intr_rate2"])
+                            else "-"
+                        )
 
-                    st.write(
-                        "**저축 기간:**",
-                        f"{int(product['save_trm'])}개월"
-                    )
+                        st.divider()
 
-                    st.write(
-                        "**이자 계산 방식:**",
-                        product["intr_rate_type_nm"]
-                    )
+                        st.write(
+                            "**저축 기간:**",
+                            f"{int(product['save_trm'])}개월"
+                        )
 
-                    st.write(
-                        "**가입 방법:**",
-                        product["join_way"]
-                    )
+                        st.write(
+                            "**이자 계산 방식:**",
+                            product["intr_rate_type_nm"]
+                        )
 
-                    st.write(
-                        "**가입 대상:**",
-                        product["join_member"]
-                    )
+                        if "rsrv_type_nm" in product.index:
 
-                    st.write(
-                        "**우대 조건:**",
-                        product["spcl_cnd"]
-                    )
+                            st.write(
+                                "**적립 유형:**",
+                                product["rsrv_type_nm"]
+                            )
 
-                    st.write(
-                        "**최고 가입 한도:**",
-                        product["max_limit"]
-                    )
+                        st.write(
+                            "**가입 방법:**",
+                            product["join_way"]
+                        )
+
+                        st.write(
+                            "**가입 대상:**",
+                            product["join_member"]
+                        )
+
+                        st.write(
+                            "**우대 조건:**",
+                            product["spcl_cnd"]
+                        )
+
+                        st.write(
+                            "**최고 가입 한도:**",
+                            product["max_limit"]
+                        )
+
+                    else:
+
+                        st.warning(
+                            "검색 조건에 맞는 적금 상품이 없습니다."
+                        )
 
                 else:
 
                     st.warning(
-                        "검색 조건에 맞는 정기예금 상품이 없습니다."
+                        "선택한 저축 기간의 적금 상품이 없습니다."
                     )
 
-            else:
-
-                st.warning(
-                    "선택한 저축 기간의 정기예금 상품이 없습니다."
+                st.caption(
+                    "금리 및 상품 조건은 금융회사 공시 기준이며 "
+                    "실제 가입 전 해당 금융회사에서 확인해야 합니다."
                 )
-
-            st.caption(
-                "금리 및 상품 조건은 금융회사 공시 기준이며 "
-                "실제 가입 전 해당 금융회사에서 확인해야 합니다."
-            )
 # ==================================================
 # 10. 대출·금리 페이지
 # ==================================================
