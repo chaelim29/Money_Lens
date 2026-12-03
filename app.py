@@ -1,6 +1,72 @@
 import streamlit as st
+import feedparser
 import pandas as pd
-import requests
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+
+
+# 경제 뉴스 RSS 주소
+NEWS_RSS = {
+    "경제": "https://www.hankyung.com/feed/economy",
+    "금융": "https://www.hankyung.com/feed/finance",
+    "증권": "https://www.hankyung.com/feed/stock",
+    "부동산": "https://www.hankyung.com/feed/realestate"
+}
+
+
+# 뉴스 데이터 수집
+@st.cache_data(ttl=600)
+def get_economy_news():
+
+    news_list = []
+
+    for category, rss_url in NEWS_RSS.items():
+
+        try:
+            feed = feedparser.parse(rss_url)
+
+            for entry in feed.entries:
+
+                # 제목
+                title = entry.get("title", "제목 없음")
+
+                # 기사 링크
+                link = entry.get("link", "")
+
+                # 발행 날짜
+                published = entry.get("published", "")
+
+                try:
+                    pub_date = parsedate_to_datetime(published)
+                except:
+                    pub_date = datetime.min
+
+                # 언론사
+                publisher = feed.feed.get(
+                    "title", "언론사"
+                )
+
+                news_list.append({
+                    "카테고리": category,
+                    "제목": title,
+                    "언론사": publisher,
+                    "날짜": pub_date,
+                    "링크": link
+                })
+
+        except Exception as e:
+            st.warning(f"{category} 뉴스 수집 실패")
+
+    news_df = pd.DataFrame(news_list)
+
+    if not news_df.empty:
+        news_df = news_df.sort_values(
+            by="날짜",
+            ascending=False
+        ).reset_index(drop=True)
+
+    return news_df
+
 
 st.set_page_config(
     page_title="MONEY LENS",
@@ -1946,28 +2012,66 @@ elif menu == "예·적금":
 
 elif menu == "경제 뉴스":
 
-    st.title("📰 경제 뉴스")
+    st.title("📰 오늘의 경제 뉴스")
 
     st.write(
-        "어려운 경제 이슈를 쉽게 이해해 보세요."
+        "최신 경제·금융 뉴스를 한눈에 확인하세요."
     )
 
-    st.divider()
+    # 뉴스 가져오기
+    news_df = get_economy_news()
 
-    st.subheader("관심 주제")
+    if news_df.empty:
 
-    for example in [
-        "기준금리 동향",
-        "물가 및 환율",
-        "금융시장 주요 이슈"
-    ]:
+        st.info("현재 수집된 뉴스가 없습니다.")
 
-        st.button(
-            example,
-            use_container_width=True
+    else:
+
+        # 카테고리 필터
+        category = st.selectbox(
+            "뉴스 카테고리",
+            ["전체", "경제", "금융", "증권", "부동산"]
         )
 
-    st.info("경제 뉴스 데이터는 다음 개발 단계에서 연결합니다.")
+        if category != "전체":
+            filtered_df = news_df[
+                news_df["카테고리"] == category
+            ]
+        else:
+            filtered_df = news_df
+
+        st.caption(
+            f"총 {len(filtered_df)}개의 뉴스"
+        )
+
+        # 뉴스 목록 표시
+        for _, row in filtered_df.iterrows():
+
+            with st.container(border=True):
+
+                st.caption(
+                    f"{row['카테고리']} | {row['언론사']}"
+                )
+
+                st.markdown(
+                    f"**{row['제목']}**"
+                )
+
+                st.caption(
+                    row["날짜"].strftime("%Y-%m-%d %H:%M")
+                    if row["날짜"] != datetime.min
+                    else "날짜 정보 없음"
+                )
+
+                st.link_button(
+                    "기사 원문 보기 ↗",
+                    row["링크"]
+                )
+
+        # 캐시 초기화 버튼
+        if st.button("🔄 뉴스 새로고침"):
+            get_economy_news.clear()
+            st.rerun()
 
 
 # ==================================================
