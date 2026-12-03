@@ -13,26 +13,41 @@ NEWS_RSS = {
 }
 
 
-# 뉴스 데이터 수집
 @st.cache_data(ttl=600)
 def get_economy_news():
+
+    import requests
+    import feedparser
+    from datetime import datetime
+    from email.utils import parsedate_to_datetime
 
     news_list = []
 
     for category, rss_url in NEWS_RSS.items():
 
         try:
-            feed = feedparser.parse(rss_url)
+            # RSS 데이터 요청
+            response = requests.get(
+                rss_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0"
+                },
+                timeout=15
+            )
+
+            print(f"{category} 상태 코드:", response.status_code)
+
+            response.raise_for_status()
+
+            # RSS 데이터 분석
+            feed = feedparser.parse(response.content)
+
+            print(f"{category} 뉴스 개수:", len(feed.entries))
 
             for entry in feed.entries:
 
-                # 제목
                 title = entry.get("title", "제목 없음")
-
-                # 기사 링크
                 link = entry.get("link", "")
-
-                # 발행 날짜
                 published = entry.get("published", "")
 
                 try:
@@ -40,7 +55,6 @@ def get_economy_news():
                 except:
                     pub_date = datetime.min
 
-                # 언론사
                 publisher = feed.feed.get(
                     "title", "언론사"
                 )
@@ -54,7 +68,7 @@ def get_economy_news():
                 })
 
         except Exception as e:
-            st.warning(f"{category} 뉴스 수집 실패")
+            print(f"{category} 수집 오류:", str(e))
 
     news_df = pd.DataFrame(news_list)
 
@@ -65,6 +79,7 @@ def get_economy_news():
         ).reset_index(drop=True)
 
     return news_df
+
 
 
 st.set_page_config(
