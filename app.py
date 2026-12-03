@@ -3,6 +3,7 @@ import feedparser
 import pandas as pd
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+import requests
 
 
 # 경제 뉴스 RSS 주소
