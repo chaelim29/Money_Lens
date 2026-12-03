@@ -7,7 +7,7 @@ from email.utils import parsedate_to_datetime
 
 # 경제 뉴스 RSS 주소
 NEWS_RSS = {
-    "경제": "https://www.hankyung.com/feed/economy",
+
     "금융": "https://www.hankyung.com/feed/finance",
     "증권": "https://www.hankyung.com/feed/stock",
     "부동산": "https://www.hankyung.com/feed/realestate"
